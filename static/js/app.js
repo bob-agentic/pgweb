@@ -1142,6 +1142,9 @@ function showConnectionSettings() {
         $("<option value='" + key + "''>" + key + "</option>").appendTo("#connection_bookmarks");
       }
 
+      // pwc: one button per bookmark instead of the dropdown, "main" ones first
+      renderBookmarkButtons(data);
+
       $(".bookmarks").show();
     }
     else {
@@ -1153,6 +1156,26 @@ function showConnectionSettings() {
       }
     }
   });
+}
+
+// pwc: bookmarks as buttons. A click picks the bookmark and submits the connection form.
+function renderBookmarkButtons(names) {
+  var sorted = names.slice().sort(function(a, b) {
+    var am = /main/i.test(a) ? 0 : 1, bm = /main/i.test(b) ? 0 : 1;
+    return am - bm || a.localeCompare(b);
+  });
+  var box = $("#bookmark_buttons").empty();
+  sorted.forEach(function(name) {
+    $("<button type='button' class='bookmark-button'></button>")
+      .text(name)
+      .toggleClass("main", /main/i.test(name))
+      .on("click", function() {
+        $("#connection_bookmarks").val(name).trigger("change");
+        $("#connection_form").trigger("submit");
+      })
+      .appendTo(box);
+  });
+  $("body").toggleClass("bookmark-buttons-mode", appFeatures.bookmarks_only && names.length > 0);
 }
 
 function initConnectionWindow() {
@@ -1258,9 +1281,7 @@ function bindTableHeaderMenu() {
 
       switch(menuItem.data("action")) {
         case "display_value":
-          var value = $(context).text();
-          $("#content_modal .content").text(value);
-          $("#content_modal").show();
+          showCellContent($(context).text());
           break;
         case "copy_value":
           copyToClipboard($(context).text());
@@ -1518,6 +1539,10 @@ function bindContentModalEvents() {
       case "close":
         $("#content_modal").hide();
         break;
+      case "toggle-json":
+        cellContent.pretty = !cellContent.pretty;
+        renderCellContent();
+        break;
     }
   });
 
@@ -1525,9 +1550,55 @@ function bindContentModalEvents() {
     var value = unescapeHtml($(this).html());
     if (!value) return;
 
-    $("#content_modal pre").html(value);
-    $("#content_modal").show();
+    showCellContent(value);
   })
+}
+
+// pwc: Cell Content popup shows JSON pretty-printed and highlighted (Pretty/Raw toggle); other values as text.
+// Rendered once per value: nothing watches the popup, so nothing can re-trigger itself.
+var cellContent = { raw: "", json: undefined, pretty: true };
+
+function parseJSONValue(value) {
+  var t = $.trim(value);
+  if (t.length < 2 || t.length > 5000000 || (t[0] != "{" && t[0] != "[")) return undefined;
+  try { return JSON.parse(t); } catch (e) { return undefined; }
+}
+
+function highlightJSON(text) {
+  var escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return escaped.replace(
+    /("(\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false)\b|\bnull\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g,
+    function(m) {
+      var cls = "json-number";
+      if (/^"/.test(m)) cls = /:$/.test(m) ? "json-key" : "json-string";
+      else if (/true|false/.test(m)) cls = "json-bool";
+      else if (/null/.test(m)) cls = "json-null";
+      return "<span class='" + cls + "'>" + m + "</span>";
+    });
+}
+
+function renderCellContent() {
+  var pre = $("#content_modal pre");
+  var toggle = $("#content_modal .json-toggle");
+
+  if (cellContent.json === undefined) {
+    pre.removeClass("json").text(cellContent.raw);
+    toggle.hide();
+    return;
+  }
+  if (cellContent.pretty) {
+    pre.addClass("json").html(highlightJSON(JSON.stringify(cellContent.json, null, 2)));
+    toggle.text("Raw").show();
+  } else {
+    pre.removeClass("json").text(cellContent.raw);
+    toggle.text("Pretty").show();
+  }
+}
+
+function showCellContent(value) {
+  cellContent = { raw: value, json: parseJSONValue(value), pretty: true };
+  renderCellContent();
+  $("#content_modal").show();
 }
 
 $(document).ready(function() {
