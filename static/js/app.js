@@ -1921,7 +1921,7 @@ function pwcRenderPalette(names) {
       .attr("data-bookmark", name)
       .append("<span class='dot'></span>")
       .append($("<span class='t'></span>").append($("<b></b>").text(name)).append($("<small></small>").text(env[2])))
-      .append($("<kbd></kbd>").text(i + 1))
+      .append($("<kbd></kbd>").text(i + 1).attr("title", "Press " + (i + 1) + " to open " + name))
       .on("click", function() { pwcConnectBookmark(name); })
       .on("mouseenter", function() { pwcPaletteSelect(i); })
       .appendTo(box);
