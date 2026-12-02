@@ -615,6 +615,15 @@ function updatePaginator(pagination) {
 function showTableContent(sortColumn, sortOrder) {
   var name = getCurrentObject().name;
 
+  // pwc: rows come back in primary-key order unless a header was clicked (like desktop clients)
+  if (!sortColumn && name && getCurrentObject().type == "table") {
+    if (!(name in pwcDefaultSort)) {
+      pwcLoadDefaultSort(name, function() { showTableContent(sortColumn, sortOrder); });
+      return;
+    }
+    if (pwcDefaultSort[name]) { sortColumn = pwcDefaultSort[name]; sortOrder = "ASC"; }
+  }
+
   if (name.length == 0) {
     pwcNotify("Please select a table!");
     return;
@@ -2264,4 +2273,20 @@ function pwcNotify(message) {
   var t = $("<div class='pwc-toast'></div>").text(String(message)).appendTo(box);
   t.on("click", function() { t.remove(); });
   setTimeout(function() { t.fadeOut(200, function() { t.remove(); }); }, 6000);
+}
+
+// ---- default row order: the primary key ("id" when the key is composite and includes it) ----------------------
+var pwcDefaultSort = {};
+function pwcLoadDefaultSort(table, cb) {
+  getTableConstraints(table, function(data) {
+    var col = null;
+    (data && data.rows || []).forEach(function(row) {
+      var m = /^PRIMARY KEY \((.+)\)$/.exec(row[1] || "");
+      if (!m || col) return;
+      var cols = m[1].split(",").map(function(c) { return $.trim(c).replace(/^"|"$/g, ""); });
+      col = cols.indexOf("id") >= 0 ? "id" : cols[0];
+    });
+    pwcDefaultSort[table] = col;   // null: no primary key, keep the server's order
+    cb();
+  });
 }
