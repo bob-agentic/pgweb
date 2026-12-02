@@ -2056,6 +2056,8 @@ function pwcBindFilterEvents() {
   });
   $("#rows_filter .pwc-seg button").on("click", function() { pwcFilterSetMode($(this).data("fmode")); });
   $(window).on("resize", pwcLayout);
+  // The filter bar's height changes with conditions, columns loading and window width.
+  if (window.ResizeObserver) new ResizeObserver(pwcLayout).observe(document.getElementById("pagination"));
   pwcFilterReset();
 }
 
@@ -2083,23 +2085,63 @@ function pwcLeaf(v) {
   return "<span class='j-num'>" + v + "</span>";
 }
 
-// Built once per opened cell (string concatenation, no observers). Nodes deeper than openDepth start folded.
-function pwcTree(v, key, last, depth, openDepth) {
+// Rendered on demand: a node's children are built the first time it is opened, and long arrays/objects show
+// PWC_CHUNK children at a time ("Show more"). Opening a 3 MB document builds only what is visible.
+// No observers: the popup is rendered once per cell and then only on clicks.
+var PWC_CHUNK = 200;
+
+function pwcAt(path) {
+  var v = pwcCell.json;
+  for (var i = 0; i < path.length; i++) v = v[path[i]];
+  return v;
+}
+
+function pwcNode(v, key, last, depth, openDepth, path) {
   var k = key === null ? "" : "<span class='j-key'>" + pwcEsc(JSON.stringify(key)) + "</span><span class='j-p'>: </span>";
   var comma = last ? "" : "<span class='j-p'>,</span>";
   if (v === null || typeof v != "object") return "<div class='j-leaf'>" + k + pwcLeaf(v) + comma + "</div>";
   var arr = Array.isArray(v);
-  var keys = arr ? null : Object.keys(v);
-  var n = arr ? v.length : keys.length;
+  var n = arr ? v.length : Object.keys(v).length;
   var o = arr ? "[" : "{", c = arr ? "]" : "}";
   if (n == 0) return "<div class='j-leaf'>" + k + "<span class='j-p'>" + o + c + "</span>" + comma + "</div>";
-  var html = "<details" + (depth < openDepth ? " open" : "") + "><summary>" + k + "<span class='j-p'>" + o + "</span>" +
-    "<span class='j-pv'>" + n + (arr ? (n == 1 ? " item" : " items") : (n == 1 ? " key" : " keys")) + "</span>" +
-    "<span class='j-p j-fold-end'>" + c + "</span>" + (last ? "" : "<span class='j-p j-fold-end'>,</span>") + "</summary><div class='j-ch'>";
-  for (var i = 0; i < n; i++) {
-    html += arr ? pwcTree(v[i], null, i == n - 1, depth + 1, openDepth) : pwcTree(v[keys[i]], keys[i], i == n - 1, depth + 1, openDepth);
+  var open = depth < openDepth;
+  return "<details data-path='" + pwcEsc(JSON.stringify(path)) + "' data-depth='" + depth + "'" + (open ? " open" : " data-lazy='1'") + ">" +
+    "<summary>" + k + "<span class='j-p'>" + o + "</span>" +
+    "<span class='j-pv'>" + n.toLocaleString() + (arr ? (n == 1 ? " item" : " items") : (n == 1 ? " key" : " keys")) + "</span>" +
+    "<span class='j-p j-fold-end'>" + c + "</span>" + (last ? "" : "<span class='j-p j-fold-end'>,</span>") + "</summary>" +
+    "<div class='j-ch'>" + (open ? pwcChildren(v, depth, openDepth, path, 0) : "") + "</div>" +
+    "<div class='j-end'><span class='j-p'>" + c + "</span>" + comma + "</div></details>";
+}
+
+function pwcChildren(v, depth, openDepth, path, start) {
+  var arr = Array.isArray(v), keys = arr ? null : Object.keys(v), n = arr ? v.length : keys.length;
+  var end = Math.min(n, start + PWC_CHUNK), html = "";
+  for (var i = start; i < end; i++) {
+    var key = arr ? i : keys[i];
+    html += pwcNode(v[key], arr ? null : key, i == n - 1, depth + 1, openDepth, path.concat([key]));
   }
-  return html + "</div><div class='j-end'><span class='j-p'>" + c + "</span>" + comma + "</div></details>";
+  if (end < n) {
+    html += "<button type='button' class='j-more' data-path='" + pwcEsc(JSON.stringify(path)) + "' data-depth='" + depth + "' data-start='" + end + "'>" +
+      "Show " + Math.min(PWC_CHUNK, n - end) + " more (" + (n - end).toLocaleString() + " left)</button>";
+  }
+  return html;
+}
+
+function pwcBindTree(box) {
+  if (box.data("pwc-tree")) return;
+  box.data("pwc-tree", true);
+  // "toggle" does not bubble: listen in the capture phase.
+  box[0].addEventListener("toggle", function(e) {
+    var d = e.target;
+    if (d.tagName != "DETAILS" || !d.open || !d.getAttribute("data-lazy")) return;
+    d.removeAttribute("data-lazy");
+    var path = JSON.parse(d.getAttribute("data-path")), depth = +d.getAttribute("data-depth");
+    $(d).children(".j-ch").html(pwcChildren(pwcAt(path), depth, depth + 1, path, 0));
+  }, true);
+  box.on("click", ".j-more", function() {
+    var b = $(this), path = JSON.parse(b.attr("data-path")), depth = +b.attr("data-depth");
+    b.replaceWith(pwcChildren(pwcAt(path), depth, depth + 1, path, +b.attr("data-start")));
+  });
 }
 
 function pwcCountNodes(v, limit) {
@@ -2123,9 +2165,10 @@ function showCellContent(value, cell) {
 
   var box = $("#content_modal .content");
   if (pwcCell.json !== undefined) {
-    // Big documents start folded below the third level so they open instantly.
-    var openDepth = pwcCountNodes(pwcCell.json, 4000) >= 4000 ? 3 : 99;
-    box.attr("class", "content j-tree").html(pwcTree(pwcCell.json, null, true, 0, openDepth));
+    // Typical cells open fully; big documents open two levels and build the rest when you unfold it.
+    var openDepth = pwcCountNodes(pwcCell.json, 3000) >= 3000 ? 2 : 99;
+    pwcBindTree(box);
+    box.attr("class", "content j-tree").html(pwcNode(pwcCell.json, null, true, 0, openDepth, []));
   } else {
     box.attr("class", "content j-text").text(value);
   }
