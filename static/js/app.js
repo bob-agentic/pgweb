@@ -623,21 +623,9 @@ function showTableContent(sortColumn, sortOrder) {
     sort_order:  sortOrder
   };
 
-  var filter = {
-    column: $(".filters select.column").val(),
-    op:     $(".filters select.filter").val(),
-    input:  $(".filters input").val()
-  };
-
-  // Apply filtering only if column is selected
-  if (filter.column && filter.op) {
-    var where = [
-      '"' + filter.column + '"',
-      filterOptions[filter.op].replace("DATA", filter.input)
-    ].join(" ");
-
-    opts["where"] = where;
-  }
+  // pwc: conditions (AND/OR) or a hand-written WHERE clause
+  var where = pwcFilterWhere();
+  if (where) opts["where"] = where;
 
   getTableRows(name, opts, function(data) {
     $("#input").hide();
@@ -1015,14 +1003,8 @@ function buildTableFilters(name, type) {
       $("#pagination .filters").show();
     }
 
-    $("#pagination select.column").html("<option value='' selected>Select column</option>");
-
-    for (var i = 0; i < data.rows.length; i++) {
-      var row = data.rows[i];
-
-      var el = $("<option/>").attr("value", row[0]).text(row[0]);
-      $("#pagination select.column").append(el);
-    }
+    pwcFilter.columns = data.rows.map(function(row) { return row[0]; });
+    pwcRenderConditions();
   });
 }
 
@@ -1142,8 +1124,7 @@ function showConnectionSettings() {
         $("<option value='" + key + "''>" + key + "</option>").appendTo("#connection_bookmarks");
       }
 
-      // pwc: one button per bookmark instead of the dropdown, "main" ones first
-      renderBookmarkButtons(data);
+      pwcRenderPalette(data);
 
       $(".bookmarks").show();
     }
@@ -1156,26 +1137,6 @@ function showConnectionSettings() {
       }
     }
   });
-}
-
-// pwc: bookmarks as buttons. A click picks the bookmark and submits the connection form.
-function renderBookmarkButtons(names) {
-  var sorted = names.slice().sort(function(a, b) {
-    var am = /main/i.test(a) ? 0 : 1, bm = /main/i.test(b) ? 0 : 1;
-    return am - bm || a.localeCompare(b);
-  });
-  var box = $("#bookmark_buttons").empty();
-  sorted.forEach(function(name) {
-    $("<button type='button' class='bookmark-button'></button>")
-      .text(name)
-      .toggleClass("main", /main/i.test(name))
-      .on("click", function() {
-        $("#connection_bookmarks").val(name).trigger("change");
-        $("#connection_form").trigger("submit");
-      })
-      .appendTo(box);
-  });
-  $("body").toggleClass("bookmark-buttons-mode", appFeatures.bookmarks_only && names.length > 0);
 }
 
 function initConnectionWindow() {
@@ -1281,7 +1242,7 @@ function bindTableHeaderMenu() {
 
       switch(menuItem.data("action")) {
         case "display_value":
-          showCellContent($(context).text());
+          showCellContent($(context).text(), $(context));
           break;
         case "copy_value":
           copyToClipboard($(context).text());
@@ -1291,9 +1252,9 @@ function bindTableHeaderMenu() {
           var colValue = $(context).text();
           var colName  = $("#results_header th").eq(colIdx).data("name");
 
-          $("select.column").val(colName);
-          $("select.filter").val("equal");
-          $("#table_filter_value").val(colValue);
+          pwcFilterSetMode("build");
+          pwcFilter.conds = [{ col: colName, op: "=", val: colValue, join: "AND" }];
+          pwcRenderConditions();
           $("#rows_filter").submit();
       }
     }
@@ -1534,14 +1495,17 @@ function bindContentModalEvents() {
   $("#content_modal .content-modal-action").on("click", function() {
     switch ($(this).data("action")) {
       case "copy":
-        copyToClipboard($("#content_modal pre").text());
+        copyToClipboard(pwcCell.json !== undefined ? JSON.stringify(pwcCell.json, null, 2) : pwcCell.raw);
+        $("#content_modal .pwc-copied").text("Copied").show().delay(1200).fadeOut(200);
         break;
       case "close":
         $("#content_modal").hide();
         break;
-      case "toggle-json":
-        cellContent.pretty = !cellContent.pretty;
-        renderCellContent();
+      case "expand":
+        pwcSetAllFolds(true);
+        break;
+      case "collapse":
+        pwcSetAllFolds(false);
         break;
     }
   });
@@ -1550,55 +1514,8 @@ function bindContentModalEvents() {
     var value = unescapeHtml($(this).html());
     if (!value) return;
 
-    showCellContent(value);
+    showCellContent(value, $(this).closest("td"));
   })
-}
-
-// pwc: Cell Content popup shows JSON pretty-printed and highlighted (Pretty/Raw toggle); other values as text.
-// Rendered once per value: nothing watches the popup, so nothing can re-trigger itself.
-var cellContent = { raw: "", json: undefined, pretty: true };
-
-function parseJSONValue(value) {
-  var t = $.trim(value);
-  if (t.length < 2 || t.length > 5000000 || (t[0] != "{" && t[0] != "[")) return undefined;
-  try { return JSON.parse(t); } catch (e) { return undefined; }
-}
-
-function highlightJSON(text) {
-  var escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  return escaped.replace(
-    /("(\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false)\b|\bnull\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g,
-    function(m) {
-      var cls = "json-number";
-      if (/^"/.test(m)) cls = /:$/.test(m) ? "json-key" : "json-string";
-      else if (/true|false/.test(m)) cls = "json-bool";
-      else if (/null/.test(m)) cls = "json-null";
-      return "<span class='" + cls + "'>" + m + "</span>";
-    });
-}
-
-function renderCellContent() {
-  var pre = $("#content_modal pre");
-  var toggle = $("#content_modal .json-toggle");
-
-  if (cellContent.json === undefined) {
-    pre.removeClass("json").text(cellContent.raw);
-    toggle.hide();
-    return;
-  }
-  if (cellContent.pretty) {
-    pre.addClass("json").html(highlightJSON(JSON.stringify(cellContent.json, null, 2)));
-    toggle.text("Raw").show();
-  } else {
-    pre.removeClass("json").text(cellContent.raw);
-    toggle.text("Pretty").show();
-  }
-}
-
-function showCellContent(value) {
-  cellContent = { raw: value, json: parseJSONValue(value), pretty: true };
-  renderCellContent();
-  $("#content_modal").show();
 }
 
 $(document).ready(function() {
@@ -1664,7 +1581,7 @@ $(document).ready(function() {
     $("#objects li").removeClass("active");
     $(this).addClass("active");
     $(".current-page").data("page", 1);
-    $(".filters select, .filters input").val("");
+    pwcFilterReset();
 
     if (currentObject.type == "function") {
       sessionStorage.setItem("tab", "table_structure");
@@ -1716,16 +1633,6 @@ $(document).ready(function() {
   $("#rows_filter").on("submit", function(e) {
     e.preventDefault();
     $(".current-page").data("page", 1);
-
-    var column = $(this).find("select.column").val();
-    var filter = $(this).find("select.filter").val();
-    var query  = $.trim($(this).find("input").val());
-
-    if (filter && filterOptions[filter].indexOf("DATA") > 0 && query == "") {
-      alert("Please specify filter query");
-      return
-    }
-
     showTableContent();
   });
 
@@ -1739,29 +1646,13 @@ $(document).ready(function() {
     }
   });
 
-  $("select.filter").on("change", function(e) {
-    var val = $(this).val();
-
-    if (["null", "not_null"].indexOf(val) >= 0) {
-      $(".filters input").hide().val("");
-    }
-    else {
-      $(".filters input").show();
-    }
-  });
-
   $("button.reset-filters").on("click", function() {
-    $(".filters select, .filters input").val("");
+    pwcFilterReset();
     showTableContent();
   });
 
-  // Automatically prefill the filter if it's not set yet
-  $("select.column").on("change", function() {
-    if ($("select.filter").val() == "") {
-      $("select.filter").val("equal");
-      $("#table_filter_value").focus();
-    }
-  });
+  pwcBindFilterEvents();
+  pwcBindKeys();
 
   $("#pagination .next-page").on("click", function() {
     var current = $(".current-page").data("page");
@@ -1932,6 +1823,7 @@ $(document).ready(function() {
 
         $("#connection_window").hide();
         $("#current_database").text(resp.current_database);
+        pwcSetEnv(params["bookmark_id"] || resp.current_database);
         $("#main").show();
       }
     });
@@ -1972,6 +1864,7 @@ $(document).ready(function() {
       loadLocalQueries();
 
       $("#current_database").text(resp.current_database);
+      pwcSetEnv(sessionStorage.getItem("pwc_env") || resp.current_database);
       $("#main").show();
 
       if (!appFeatures.session_lock) {
@@ -1981,3 +1874,303 @@ $(document).ready(function() {
   });
 });
 
+
+// =============================================================================================================
+// pwc (bob-agentic/pgweb, branch pwc): command-palette connect window, main/feat colour identity, multi-condition
+// filters, JSON cell viewer with folding. Everything below is ours; the upstream code above only calls into it.
+// =============================================================================================================
+
+// Bookmarks: "main" (lo.dev) first, then the rest. One line of context under each name.
+var PWC_DB_INFO = [
+  [/main|lo\.dev|flynn_lo/i,    "main",  "lo.dev · flynn_lo · migrated on every merge to main"],
+  [/feat|flynn_feat/i,          "feat",  "feat.dev · flynn_feat · fresh branch of main on every feat deploy"],
+];
+function pwcEnvOf(name) {
+  for (var i = 0; i < PWC_DB_INFO.length; i++) if (PWC_DB_INFO[i][0].test(name || "")) return PWC_DB_INFO[i];
+  return [null, "other", ""];
+}
+
+var pwcPaletteSel = 0;
+function pwcRenderPalette(names) {
+  var sorted = names.slice().sort(function(a, b) {
+    var ai = PWC_DB_INFO.indexOf(pwcEnvOf(a)), bi = PWC_DB_INFO.indexOf(pwcEnvOf(b));
+    return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi) || a.localeCompare(b);
+  });
+  var box = $("#pwc_palette_opts").empty();
+  sorted.forEach(function(name, i) {
+    var env = pwcEnvOf(name);
+    $("<button type='button' class='pwc-opt' role='option'></button>")
+      .addClass("env-" + env[1])
+      .attr("data-bookmark", name)
+      .append("<span class='dot'></span>")
+      .append($("<span class='t'></span>").append($("<b></b>").text(name)).append($("<small></small>").text(env[2])))
+      .append($("<kbd></kbd>").text(i + 1))
+      .on("click", function() { pwcConnectBookmark(name); })
+      .on("mouseenter", function() { pwcPaletteSelect(i); })
+      .appendTo(box);
+  });
+  $("#pwc_palette_hint").text(sorted.length + (sorted.length == 1 ? " database" : " databases") + " on pwc");
+  $("#pwc_palette_err").hide();
+  $(".pwc-palette-back").toggle(!!connected);
+  $("body").toggleClass("pwc-palette-mode", appFeatures.bookmarks_only && sorted.length > 0);
+  pwcPaletteSelect(0);
+}
+function pwcPaletteSelect(i) {
+  var opts = $("#pwc_palette_opts .pwc-opt");
+  if (!opts.length) return;
+  pwcPaletteSel = (i + opts.length) % opts.length;
+  opts.removeClass("sel").eq(pwcPaletteSel).addClass("sel");
+}
+function pwcConnectBookmark(name) {
+  $("#pwc_palette_opts .pwc-opt").prop("disabled", true);
+  $("#pwc_palette_err").hide();
+  apiCall("post", "/connect", { bookmark_id: name }, function(resp) {
+    $("#pwc_palette_opts .pwc-opt").prop("disabled", false);
+    if (resp.error) {
+      $("#pwc_palette_err").text("Could not open " + name + ": " + resp.error +
+        (/feat/i.test(name) ? " (feat.dev may be mid-deploy; try again in a minute)" : "")).show();
+      return;
+    }
+    connected = true;
+    resetTable();
+    loadSchemas();
+    loadLocalQueries();
+    $("#connection_window").hide();
+    $("#current_database").text(resp.current_database);
+    pwcSetEnv(name);
+    $("#main").show();
+    $(".connection-actions").show();
+  });
+}
+
+// main / feat identity: a coloured top edge, the badge in the sidebar, the active table.
+function pwcSetEnv(name) {
+  var env = pwcEnvOf(name)[1];
+  sessionStorage.setItem("pwc_env", name || "");
+  $("body").removeClass("env-main env-feat env-other").addClass("env-" + env);
+  $("#pwc_env").text(env == "other" ? "db" : env);
+  document.title = (env == "other" ? "" : env + " · ") + ($("#current_database").text() || "pgweb");
+}
+
+// ---- filters ------------------------------------------------------------------------------------------------
+var PWC_OPS = [
+  ["=",           function(c, v) { return c + " = " + pwcLit(v); }],
+  ["≠",           function(c, v) { return c + " <> " + pwcLit(v); }],
+  [">",           function(c, v) { return c + " > " + pwcLit(v); }],
+  ["≥",           function(c, v) { return c + " >= " + pwcLit(v); }],
+  ["<",           function(c, v) { return c + " < " + pwcLit(v); }],
+  ["≤",           function(c, v) { return c + " <= " + pwcLit(v); }],
+  ["contains",    function(c, v) { return c + "::text ILIKE " + pwcLit("%" + v + "%"); }],
+  ["starts with", function(c, v) { return c + "::text ILIKE " + pwcLit(v + "%"); }],
+  ["in",          function(c, v) { return c + " IN (" + String(v).split(",").map(function(x) { return pwcLit($.trim(x)); }).join(", ") + ")"; }],
+  ["is null",     function(c)    { return c + " IS NULL"; }, true],
+  ["is not null", function(c)    { return c + " IS NOT NULL"; }, true],
+];
+var pwcFilter = { mode: "build", columns: [], conds: [] };
+
+function pwcLit(v) { return "'" + String(v).replace(/'/g, "''") + "'"; }
+function pwcOp(name) { for (var i = 0; i < PWC_OPS.length; i++) if (PWC_OPS[i][0] == name) return PWC_OPS[i]; return PWC_OPS[0]; }
+function pwcCondSql(c) { return pwcOp(c.op)[1]('"' + c.col.replace(/"/g, '""') + '"', c.val); }
+function pwcCondReady(c) { return c.col && (pwcOp(c.op)[2] || $.trim(c.val) !== ""); }
+
+function pwcFilterWhere() {
+  if (pwcFilter.mode == "sql") return $.trim($("#pwc_sql_input").val());
+  var parts = [];
+  pwcFilter.conds.filter(pwcCondReady).forEach(function(c, i) {
+    parts.push((i ? c.join + " " : "") + pwcCondSql(c));
+  });
+  return parts.join(" ");
+}
+
+function pwcFilterReset() {
+  pwcFilter.conds = [{ col: "", op: "=", val: "", join: "AND" }];
+  $("#pwc_sql_input").val("");
+  pwcRenderConditions();
+}
+
+function pwcFilterSetMode(mode) {
+  if (mode == "sql" && pwcFilter.mode != "sql") $("#pwc_sql_input").val(pwcFilterWhere());
+  pwcFilter.mode = mode;
+  $("#pwc_conds").toggle(mode == "build");
+  $("#pwc_sql").toggle(mode == "sql");
+  $("#rows_filter .pwc-seg button").each(function() { $(this).toggleClass("on", $(this).data("fmode") == mode); });
+  if (mode == "sql") $("#pwc_sql_input").focus();
+  pwcLayout();
+}
+
+function pwcRenderConditions() {
+  if (!pwcFilter.conds.length) pwcFilter.conds = [{ col: "", op: "=", val: "", join: "AND" }];
+  var box = $("#pwc_conds").empty();
+  pwcFilter.conds.forEach(function(c, i) {
+    var row = $("<div class='pwc-cond'></div>").attr("data-i", i);
+    $("<button type='button' class='join'></button>").text(c.join).toggleClass("first", i == 0).attr("title", "Switch AND / OR").appendTo(row);
+    var col = $("<select class='col'></select>").append("<option value=''>column</option>");
+    pwcFilter.columns.forEach(function(name) { $("<option></option>").attr("value", name).text(name).prop("selected", name == c.col).appendTo(col); });
+    row.append(col);
+    var op = $("<select class='op'></select>");
+    PWC_OPS.forEach(function(o) { $("<option></option>").attr("value", o[0]).text(o[0]).prop("selected", o[0] == c.op).appendTo(op); });
+    row.append(op);
+    $("<input type='text' class='val' spellcheck='false' autocomplete='off'>")
+      .attr("placeholder", c.op == "in" ? "a, b, c" : "value").val(c.val).prop("disabled", !!pwcOp(c.op)[2]).appendTo(row);
+    $("<button type='button' class='x' title='Remove condition'>&times;</button>").appendTo(row);
+    box.append(row);
+  });
+  box.append("<div class='pwc-cond-foot'><button type='button' class='add'>+ Add condition</button><span class='preview'></span></div>");
+  pwcUpdatePreview();
+  pwcLayout();
+}
+
+function pwcUpdatePreview() {
+  var w = pwcFilterWhere();
+  $("#pwc_conds .preview").text(w ? "where " + w : "No filter: all rows");
+}
+
+function pwcBindFilterEvents() {
+  var box = $("#pwc_conds");
+  box.on("click", ".join", function() {
+    var c = pwcFilter.conds[$(this).closest(".pwc-cond").data("i")];
+    c.join = c.join == "AND" ? "OR" : "AND";
+    pwcRenderConditions();
+  });
+  box.on("change", "select.col", function() {
+    pwcFilter.conds[$(this).closest(".pwc-cond").data("i")].col = $(this).val();
+    pwcUpdatePreview();
+    $(this).closest(".pwc-cond").find("input.val").focus();
+  });
+  box.on("change", "select.op", function() {
+    pwcFilter.conds[$(this).closest(".pwc-cond").data("i")].op = $(this).val();
+    pwcRenderConditions();
+  });
+  box.on("input", "input.val", function() {
+    pwcFilter.conds[$(this).closest(".pwc-cond").data("i")].val = $(this).val();
+    pwcUpdatePreview();
+  });
+  box.on("click", ".x", function() {
+    pwcFilter.conds.splice($(this).closest(".pwc-cond").data("i"), 1);
+    pwcRenderConditions();
+  });
+  box.on("click", ".add", function() {
+    pwcFilter.conds.push({ col: "", op: "=", val: "", join: "AND" });
+    pwcRenderConditions();
+    $("#pwc_conds select.col").last().focus();
+  });
+  $("#rows_filter .pwc-seg button").on("click", function() { pwcFilterSetMode($(this).data("fmode")); });
+  $(window).on("resize", pwcLayout);
+  pwcFilterReset();
+}
+
+// The filter bar grows with its conditions; keep the results below it.
+function pwcLayout() {
+  var h = $("#pagination").outerHeight();
+  if (h > 0) document.documentElement.style.setProperty("--pwc-pagination-h", h + "px");
+}
+
+// ---- cell content: JSON as a folding tree, anything else as text ----------------------------------------------
+var pwcCell = { raw: "", json: undefined };
+
+function pwcParseJSON(value) {
+  var t = $.trim(value);
+  if (t.length < 2 || (t[0] != "{" && t[0] != "[")) return undefined;
+  try { var v = JSON.parse(t); return typeof v == "object" && v !== null ? v : undefined; } catch (e) { return undefined; }
+}
+
+function pwcEsc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+
+function pwcLeaf(v) {
+  if (v === null) return "<span class='j-null'>null</span>";
+  if (typeof v == "string") return "<span class='j-str'>" + pwcEsc(JSON.stringify(v)) + "</span>";
+  if (typeof v == "boolean") return "<span class='j-bool'>" + v + "</span>";
+  return "<span class='j-num'>" + v + "</span>";
+}
+
+// Built once per opened cell (string concatenation, no observers). Nodes deeper than openDepth start folded.
+function pwcTree(v, key, last, depth, openDepth) {
+  var k = key === null ? "" : "<span class='j-key'>" + pwcEsc(JSON.stringify(key)) + "</span><span class='j-p'>: </span>";
+  var comma = last ? "" : "<span class='j-p'>,</span>";
+  if (v === null || typeof v != "object") return "<div class='j-leaf'>" + k + pwcLeaf(v) + comma + "</div>";
+  var arr = Array.isArray(v);
+  var keys = arr ? null : Object.keys(v);
+  var n = arr ? v.length : keys.length;
+  var o = arr ? "[" : "{", c = arr ? "]" : "}";
+  if (n == 0) return "<div class='j-leaf'>" + k + "<span class='j-p'>" + o + c + "</span>" + comma + "</div>";
+  var html = "<details" + (depth < openDepth ? " open" : "") + "><summary>" + k + "<span class='j-p'>" + o + "</span>" +
+    "<span class='j-pv'>" + n + (arr ? (n == 1 ? " item" : " items") : (n == 1 ? " key" : " keys")) + "</span>" +
+    "<span class='j-p j-fold-end'>" + c + "</span>" + (last ? "" : "<span class='j-p j-fold-end'>,</span>") + "</summary><div class='j-ch'>";
+  for (var i = 0; i < n; i++) {
+    html += arr ? pwcTree(v[i], null, i == n - 1, depth + 1, openDepth) : pwcTree(v[keys[i]], keys[i], i == n - 1, depth + 1, openDepth);
+  }
+  return html + "</div><div class='j-end'><span class='j-p'>" + c + "</span>" + comma + "</div></details>";
+}
+
+function pwcCountNodes(v, limit) {
+  var n = 0, stack = [v];
+  while (stack.length && n < limit) {
+    var x = stack.pop(); n++;
+    if (x && typeof x == "object") for (var k in x) stack.push(x[k]);
+  }
+  return n;
+}
+
+function showCellContent(value, cell) {
+  var column = "", where = "";
+  if (cell && cell.length) {
+    var td = cell.is("td") ? cell : cell.closest("td");
+    column = $("#results_header th").eq(td.index()).data("name") || "";
+    var obj = getCurrentObject();
+    if (obj && obj.name) where = obj.name;
+  }
+  pwcCell = { raw: value, json: pwcParseJSON(value) };
+
+  var box = $("#content_modal .content");
+  if (pwcCell.json !== undefined) {
+    // Big documents start folded below the third level so they open instantly.
+    var openDepth = pwcCountNodes(pwcCell.json, 4000) >= 4000 ? 3 : 99;
+    box.attr("class", "content j-tree").html(pwcTree(pwcCell.json, null, true, 0, openDepth));
+  } else {
+    box.attr("class", "content j-text").text(value);
+  }
+  $("#content_modal .pwc-cell-column").text(column || "Cell content");
+  $("#content_modal .pwc-cell-where").text(where);
+  $("#content_modal .pwc-json-only").toggle(pwcCell.json !== undefined);
+  $("#content_modal .pwc-copied").hide();
+  $("#content_modal").show();
+  box.scrollTop(0);
+}
+
+function pwcSetAllFolds(open) {
+  $("#content_modal .content details").each(function(i) { this.open = open || i == 0; });
+}
+
+// ---- keys: palette 1..9 / arrows / Enter / Esc, Ctrl/Cmd+K switch database, JSON popup E / C / Esc ------------
+function pwcBindKeys() {
+  $(document).on("keydown", function(e) {
+    var typing = $(e.target).is("input, textarea, select") || $(e.target).closest(".ace_editor").length;
+
+    if ((e.metaKey || e.ctrlKey) && (e.key == "k" || e.key == "K")) {
+      if (connected && $("body").hasClass("pwc-palette-mode") !== false) {
+        e.preventDefault();
+        if ($("#connection_window").is(":visible")) $("#connection_window").hide();
+        else $("#edit_connection").trigger("click");
+      }
+      return;
+    }
+
+    if ($("#connection_window").is(":visible") && $("body").hasClass("pwc-palette-mode")) {
+      if (typing) return;
+      var opts = $("#pwc_palette_opts .pwc-opt");
+      if (/^[1-9]$/.test(e.key) && opts.eq(+e.key - 1).length) { e.preventDefault(); opts.eq(+e.key - 1).trigger("click"); }
+      else if (e.key == "ArrowDown") { e.preventDefault(); pwcPaletteSelect(pwcPaletteSel + 1); }
+      else if (e.key == "ArrowUp") { e.preventDefault(); pwcPaletteSelect(pwcPaletteSel - 1); }
+      else if (e.key == "Enter") { e.preventDefault(); opts.eq(pwcPaletteSel).trigger("click"); }
+      else if (e.key == "Escape" && connected) { $("#connection_window").hide(); }
+      return;
+    }
+
+    if ($("#content_modal").is(":visible")) {
+      if (e.key == "Escape") { $("#content_modal").hide(); return; }
+      if (typing || pwcCell.json === undefined) return;
+      if (e.key == "e" || e.key == "E") pwcSetAllFolds(true);
+      if (e.key == "c" || e.key == "C") pwcSetAllFolds(false);
+    }
+  });
+}

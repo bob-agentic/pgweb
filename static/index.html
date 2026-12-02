@@ -8,6 +8,9 @@
   <link rel="stylesheet" href="static/css/bootstrap.css"></link>
   <link rel="stylesheet" href="static/css/font-awesome.css"></link>
   <link rel="stylesheet" href="static/css/app.css"></link>
+  <!-- pwc: Geist / Geist Mono (falls back to system fonts offline) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
   <link rel="icon" type="image/x-icon" href="static/img/icon.ico" />
   <script type="text/javascript" src="static/js/jquery.js"></script>
   <script type="text/javascript" src="static/js/ace.js"></script>
@@ -35,14 +38,14 @@
       </ul>
 
       <div class="connection-actions">
-        <a href="#" id="edit_connection" class="btn btn-default btn-sm"><i class="fa fa-database"></i> Connect</a>
+        <a href="#" id="edit_connection" class="btn btn-default btn-sm" title="Switch database (Ctrl/Cmd+K)">Switch database <kbd>⌘K</kbd></a>
         <a href="#" id="close_connection" class="btn btn-default btn-sm">Disconnect</a>
       </div>
     </div>
     <div id="sidebar">
       <div class="current-database">
         <div class="wrap">
-          <i class="fa fa-database"></i> <span class="current-database-name" id="current_database"></span>
+          <span class="pwc-env" id="pwc_env" title="Switch database (Ctrl/Cmd+K)"></span> <span class="current-database-name" id="current_database"></span>
           <input class="typeahead" id="database_search" type="text" placeholder="Search database" autocomplete="off" />
           <span class="refresh" id="refresh_tables" title="Refresh tables list"><i class="fa fa-refresh"></i></span>
         </div>
@@ -115,24 +118,17 @@
       </div>
       <div id="pagination">
         <form class="filters" action="#" id="rows_filter">
-          <span>Search</span>
-          <select class="column form-control"></select>
-          <select class="filter form-control">
-            <option value="">Select filter</option>
-            <option value="equal">=</option>
-            <option value="not_equal">&ne;</option>
-            <option value="greater">&gt;</option>
-            <option value="greater_eq">&ge;</option>
-            <option value="less">&lt;</option>
-            <option value="less_eq">&le;</option>
-            <option value="like">LIKE</option>
-            <option value="ilike">ILIKE</option>
-            <option value="null">IS NULL</option>
-            <option value="not_null">NOT NULL</option>
-          </select>
-          <input type="text" class="form-control" placeholder="Filter value" id="table_filter_value" />
-          <button class="btn btn-primary btn-sm apply-filters" type="submit">Apply</button>
-          <button class="btn btn-default btn-sm reset-filters"><i class="fa fa-times"></i></button>
+          <!-- pwc: several conditions joined by AND/OR, or a hand-written WHERE clause -->
+          <div class="pwc-conds" id="pwc_conds"></div>
+          <div class="pwc-sql" id="pwc_sql" style="display:none">
+            <span class="kw">where</span>
+            <input type="text" id="pwc_sql_input" spellcheck="false" autocomplete="off" placeholder="status = 'mismatch' AND ai_suggestion_context->>'prediction_strategy' = 'current_rag_v2'" />
+          </div>
+          <div class="pwc-filter-tools">
+            <span class="pwc-seg"><button type="button" class="on" data-fmode="build">Conditions</button><button type="button" data-fmode="sql">SQL</button></span>
+            <button class="btn btn-primary btn-sm apply-filters" type="submit">Apply</button>
+            <button class="btn btn-default btn-sm reset-filters" type="button">Clear</button>
+          </div>
         </form>
         <div class="btn-group">
           <button type="button" class="btn btn-default btn-sm prev-page" disabled="disabled"><i class="fa fa-angle-left"></i></button>
@@ -146,19 +142,29 @@
     </div>
   </div>
 
-  <div id="content_modal">
+  <div id="content_modal" role="dialog" aria-label="Cell content">
     <div class="title">
-      Cell Content
+      <b class="pwc-cell-column">Cell content</b><span class="pwc-cell-where"></span>
       <div class="actions">
-        <i class="fa fa-times content-modal-action" data-action="close"></i>
-        <i class="fa fa-copy content-modal-action" data-action="copy"></i>
-        <span class="json-toggle content-modal-action" data-action="toggle-json"></span>
+        <button type="button" class="content-modal-action pwc-json-only" data-action="expand">Expand all</button>
+        <button type="button" class="content-modal-action pwc-json-only" data-action="collapse">Collapse all</button>
+        <button type="button" class="content-modal-action" data-action="copy">Copy</button>
+        <button type="button" class="content-modal-action" data-action="close">Close</button>
       </div>
     </div>
-    <pre class="content"></pre>
+    <div class="content"></div>
+    <div class="pwc-cell-foot"><span class="pwc-json-only">Click a line to fold it</span><span class="pwc-json-only"><kbd>E</kbd> expand all</span><span class="pwc-json-only"><kbd>C</kbd> collapse all</span><span class="pwc-copied"></span><span class="right"><kbd>Esc</kbd> close</span></div>
   </div>
 
   <div id="connection_window">
+    <!-- pwc: bookmarks as a command palette (number keys, arrows, Enter) -->
+    <div class="pwc-palette" id="pwc_palette" role="listbox" aria-label="Databases">
+      <div class="q"><span class="caret"></span>Open a database</div>
+      <div class="hint" id="pwc_palette_hint"></div>
+      <div id="pwc_palette_opts"></div>
+      <div class="err" id="pwc_palette_err"></div>
+      <div class="bar"><span><kbd>&uarr;</kbd> <kbd>&darr;</kbd> choose</span><span><kbd>&crarr;</kbd> open</span><span class="pwc-palette-back"><kbd>Esc</kbd> back</span></div>
+    </div>
     <div class="connection-settings">
       <div class="header">
         <h1>pgweb</h1>
@@ -191,7 +197,6 @@
         </div>
 
         <div class="connection-bookmarks-group">
-          <div id="bookmark_buttons"></div>
           <div class="form-group bookmarks">
             <label class="col-sm-3 control-label">Bookmark</label>
             <div class="col-sm-9">
