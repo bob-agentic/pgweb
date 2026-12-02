@@ -39,7 +39,8 @@
 
       <div class="connection-actions">
         <a href="#" id="edit_connection" class="btn btn-default btn-sm" title="Switch database (Ctrl/Cmd+K)">Switch database <kbd>⌘K</kbd></a>
-        <a href="#" id="close_connection" class="btn btn-default btn-sm">Disconnect</a>
+        <a href="#" id="close_connection" class="btn btn-default btn-sm" title="Close this connection and pick a database">Disconnect</a>
+        <a href="/logout" id="pwc_signout" class="btn btn-default btn-sm" title="Sign out of db.dev">Sign out</a>
       </div>
     </div>
     <div id="sidebar">
@@ -163,7 +164,7 @@
       <div class="hint" id="pwc_palette_hint"></div>
       <div id="pwc_palette_opts"></div>
       <div class="err" id="pwc_palette_err"></div>
-      <div class="bar"><span><kbd>&uarr;</kbd> <kbd>&darr;</kbd> choose</span><span><kbd>&crarr;</kbd> open</span><span class="pwc-palette-back"><kbd>Esc</kbd> back</span></div>
+      <div class="bar"><span><kbd>&uarr;</kbd> <kbd>&darr;</kbd> choose</span><span><kbd>&crarr;</kbd> open</span><span class="pwc-palette-back"><kbd>Esc</kbd> back</span><a class="pwc-signout" href="/logout">Sign out</a></div>
     </div>
     <div class="connection-settings">
       <div class="header">

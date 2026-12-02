@@ -228,13 +228,13 @@ function loadSchemas() {
 
   getSchemas(function(schemasData) {
     if (schemasData.error) {
-      alert("Error while fetching schemas: " + schemasData.error);
+      pwcNotify("Error while fetching schemas: " + schemasData.error);
       return;
     }
 
     getObjects(function(data) {
       if (data.error) {
-        alert("Error while fetching database objects: " + data.error);
+        pwcNotify("Error while fetching database objects: " + data.error);
         return;
       }
 
@@ -308,22 +308,26 @@ function resetTable() {
     show();
 }
 
-function performTableAction(table, action, el) {
-  if (action == "truncate" || action == "delete") {
-    var message = "Are you sure you want to " + action + " table " + table + " ?";
-    if (!confirm(message)) return;
+function performTableAction(table, action, el, confirmed) {
+  if ((action == "truncate" || action == "delete") && !confirmed) {
+    pwcConfirm({
+      title: (action == "truncate" ? "Truncate " : "Drop table ") + table + "?",
+      message: action == "truncate" ? "Every row is deleted. The table stays." : "The table and its data are removed.",
+      ok: action == "truncate" ? "Truncate" : "Drop table", danger: true
+    }, function() { performTableAction(table, action, el, true); });
+    return;
   }
 
   switch(action) {
     case "truncate":
       executeQuery("TRUNCATE TABLE " + table, function(data) {
-        if (data.error) alert(data.error);
+        if (data.error) pwcNotify(data.error);
         resetTable();
       });
       break;
     case "delete":
       executeQuery("DROP TABLE " + table, function(data) {
-        if (data.error) alert(data.error);
+        if (data.error) pwcNotify(data.error);
         loadSchemas();
         resetTable();
       });
@@ -343,23 +347,24 @@ function performTableAction(table, action, el) {
       break;
     case "analyze":
       executeQuery("ANALYZE " + table, function(data) {
-        if (data.error) alert(data.error);
+        if (data.error) pwcNotify(data.error);
         resetTable();
       });
       break;
   }
 }
 
-function performViewAction(view, action, el) {
-  if (action == "delete") {
-    var message = "Are you sure you want to " + action + " view " + view + " ?";
-    if (!confirm(message)) return;
+function performViewAction(view, action, el, confirmed) {
+  if (action == "delete" && !confirmed) {
+    pwcConfirm({ title: "Drop view " + view + "?", message: "The view definition is removed.", ok: "Drop view", danger: true },
+      function() { performViewAction(view, action, el, true); });
+    return;
   }
 
   switch(action) {
     case "delete":
       executeQuery("DROP VIEW " + view, function(data) {
-        if (data.error) alert(data.error);
+        if (data.error) pwcNotify(data.error);
         loadSchemas();
         resetTable();
       });
@@ -377,7 +382,7 @@ function performViewAction(view, action, el) {
     case "copy_def":
       executeQuery("SELECT pg_get_viewdef('" + view + "', true);", function(data) {
         if (data.error) {
-          alert(data.error);
+          pwcNotify(data.error);
           return;
         }
         copyToClipboard(data.rows[0]);
@@ -386,7 +391,7 @@ function performViewAction(view, action, el) {
     case "view_def":
       executeQuery("SELECT pg_get_viewdef('" + view + "', true);", function(data) {
         if (data.error) {
-          alert(data.error);
+          pwcNotify(data.error);
           return;
         }
         showViewDefinition(view, data.rows[0]);
@@ -395,11 +400,15 @@ function performViewAction(view, action, el) {
   }
 }
 
-function performRowAction(action, value) {
+function performRowAction(action, value, confirmed) {
   if (action == "stop_query") {
-    if (!confirm("Are you sure you want to stop the query?")) return;
+    if (!confirmed) {
+      pwcConfirm({ title: "Stop this query?", message: "Backend " + value + " gets a cancel request.", ok: "Stop query", danger: true },
+        function() { performRowAction(action, value, true); });
+      return;
+    }
     executeQuery("SELECT pg_cancel_backend(" + value + ");", function(data) {
-      if (data.error) alert(data.error);
+      if (data.error) pwcNotify(data.error);
       setTimeout(showActivityPanel, 1000);
     });
   }
@@ -520,7 +529,7 @@ function showTableIndexes() {
   var name = getCurrentObject().name;
 
   if (name.length == 0) {
-    alert("Please select a table!");
+    pwcNotify("Please select a table!");
     return;
   }
 
@@ -538,7 +547,7 @@ function showTableConstraints() {
   var name = getCurrentObject().name;
 
   if (name.length == 0) {
-    alert("Please select a table!");
+    pwcNotify("Please select a table!");
     return;
   }
 
@@ -556,7 +565,7 @@ function showTableInfo() {
   var name = getCurrentObject().name;
 
   if (name.length == 0) {
-    alert("Please select a table!");
+    pwcNotify("Please select a table!");
     return;
   }
 
@@ -607,12 +616,12 @@ function showTableContent(sortColumn, sortOrder) {
   var name = getCurrentObject().name;
 
   if (name.length == 0) {
-    alert("Please select a table!");
+    pwcNotify("Please select a table!");
     return;
   }
 
   if (getCurrentObject().type == "function") {
-    alert("Cant view rows for a function");
+    pwcNotify("Cant view rows for a function");
     return;
   }
 
@@ -682,7 +691,7 @@ function showTableStructure() {
   var name = getCurrentObject().name;
 
   if (name.length == 0) {
-    alert("Please select a table!");
+    pwcNotify("Please select a table!");
     return;
   }
 
@@ -1637,13 +1646,13 @@ $(document).ready(function() {
   });
 
   $(".change-limit").on("click", function() {
-    var limit = prompt("Please specify a new rows limit", getRowsLimit());
-
-    if (limit && limit >= 1) {
-      $(".current-page").data("page", 1);
-      setRowsLimit(limit);
-      showTableContent();
-    }
+    pwcPrompt({ title: "Rows per page", value: getRowsLimit(), ok: "Apply", type: "number" }, function(limit) {
+      if (limit && limit >= 1) {
+        $(".current-page").data("page", 1);
+        setRowsLimit(limit);
+        showTableContent();
+      }
+    });
   });
 
   $("button.reset-filters").on("click", function() {
@@ -1698,7 +1707,7 @@ $(document).ready(function() {
     if (current && current == $("#database_search").val()) {
       apiCall("post", "/switchdb", { db: current }, function(resp) {
         if (resp.error) {
-          alert(resp.error);
+          pwcNotify(resp.error);
           return;
         };
         window.location.reload();
@@ -1715,7 +1724,6 @@ $(document).ready(function() {
   });
 
   $("#close_connection").on("click", function() {
-    if (!confirm("Are you sure you want to disconnect?")) return;
 
     disconnect(function() {
       showConnectionSettings();
@@ -1844,7 +1852,7 @@ $(document).ready(function() {
 
   getInfo(function(resp) {
     if (resp.error) {
-      alert("Unable to fetch app info: " + resp.error + ". Please reload the browser page.");
+      pwcNotify("Unable to fetch app info: " + resp.error + ". Please reload the browser page.");
       return;
     }
 
@@ -2216,4 +2224,44 @@ function pwcBindKeys() {
       if (e.key == "c" || e.key == "C") pwcSetAllFolds(false);
     }
   });
+}
+
+// ---- in-page dialogs instead of the browser's alert / confirm / prompt ---------------------------------------
+function pwcDialogEl() {
+  var d = $("#pwc_dialog");
+  if (d.length) return d;
+  return $("<div id='pwc_dialog' role='dialog' aria-modal='true'><div class='box'><b class='t'></b><p class='m'></p>" +
+    "<input type='text' class='v' spellcheck='false' autocomplete='off'><div class='btns'><button type='button' class='cancel'>Cancel</button>" +
+    "<button type='button' class='ok'>OK</button></div></div></div>").appendTo("body");
+}
+function pwcOpenDialog(o, withInput, cb) {
+  var d = pwcDialogEl();
+  d.find(".t").text(o.title || "");
+  d.find(".m").text(o.message || "").toggle(!!o.message);
+  d.find(".v").toggle(withInput).attr("type", o.type || "text").val(withInput ? o.value : "");
+  d.find(".ok").text(o.ok || "OK").toggleClass("danger", !!o.danger);
+  var close = function() { d.hide(); $(document).off("keydown.pwcdialog"); };
+  var done = function() { var v = d.find(".v").val(); close(); cb(v); };
+  d.find(".ok").off("click").on("click", done);
+  d.find(".cancel").off("click").on("click", close);
+  d.off("click").on("click", function(e) { if (e.target === this) close(); });
+  $(document).off("keydown.pwcdialog").on("keydown.pwcdialog", function(e) {
+    if (e.key == "Escape") { e.stopImmediatePropagation(); close(); }
+    if (e.key == "Enter" && !(o.danger && document.activeElement === d.find(".cancel")[0])) { e.preventDefault(); done(); }
+    if (e.key == "Enter" && o.danger && document.activeElement === d.find(".cancel")[0]) { e.preventDefault(); close(); }
+  });
+  d.css("display", "grid");
+  // A destructive action starts on Cancel, so Enter alone never drops a table.
+  if (withInput) d.find(".v").focus().select(); else d.find(o.danger ? ".cancel" : ".ok").focus();
+}
+function pwcConfirm(o, cb) { pwcOpenDialog(o, false, function() { cb(); }); }
+function pwcPrompt(o, cb) { pwcOpenDialog(o, true, cb); }
+
+// Errors and notes: a toast at the bottom right, gone after a few seconds (click to dismiss).
+function pwcNotify(message) {
+  var box = $("#pwc_toasts");
+  if (!box.length) box = $("<div id='pwc_toasts' aria-live='polite'></div>").appendTo("body");
+  var t = $("<div class='pwc-toast'></div>").text(String(message)).appendTo(box);
+  t.on("click", function() { t.remove(); });
+  setTimeout(function() { t.fadeOut(200, function() { t.remove(); }); }, 6000);
 }
