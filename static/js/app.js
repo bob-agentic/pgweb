@@ -297,6 +297,7 @@ function getCurrentObject() {
 }
 
 function resetTable() {
+  $("body").removeClass("pwc-details-open");
   $("#results_header").html("");
   $("#results_body").html("");
   $("#results_view").html("").hide();
@@ -1022,6 +1023,8 @@ function buildTableFilters(name, type) {
     }
 
     pwcFilter.columns = data.rows.map(function(row) { return row[0]; });
+    pwcColumnTypes = {};
+    data.rows.forEach(function(row) { pwcColumnTypes[row[0]] = row[1]; });
     pwcRenderConditions();
   });
 }
@@ -1580,6 +1583,7 @@ $(document).ready(function() {
   $("#results").on("click", "tr", function(e) {
     $("#results tr.selected").removeClass();
     $(this).addClass("selected");
+    if ($(this).closest("tbody").length && !$(e.target).closest("a").length) pwcShowDetails($(this));
   });
 
   $("#objects").on("click", ".schema-group-title", function(e) {
@@ -2107,9 +2111,11 @@ function pwcLeaf(v) {
 // No observers: the popup is rendered once per cell and then only on clicks.
 var PWC_CHUNK = 200;
 
+// path[0] names the document (pwcRoots): the cell popup ("cell") or a details-panel field ("f<n>").
+var pwcRoots = {};
 function pwcAt(path) {
-  var v = pwcCell.json;
-  for (var i = 0; i < path.length; i++) v = v[path[i]];
+  var v = pwcRoots[path[0]];
+  for (var i = 1; i < path.length; i++) v = v[path[i]];
   return v;
 }
 
@@ -2185,7 +2191,8 @@ function showCellContent(value, cell) {
     // Typical cells open fully; big documents open two levels and build the rest when you unfold it.
     var openDepth = pwcCountNodes(pwcCell.json, 3000) >= 3000 ? 2 : 99;
     pwcBindTree(box);
-    box.attr("class", "content j-tree").html(pwcNode(pwcCell.json, null, true, 0, openDepth, []));
+    pwcRoots.cell = pwcCell.json;
+    box.attr("class", "content j-tree").html(pwcNode(pwcCell.json, null, true, 0, openDepth, ["cell"]));
   } else {
     box.attr("class", "content j-text").text(value);
   }
@@ -2290,3 +2297,80 @@ function pwcLoadDefaultSort(table, cb) {
     cb();
   });
 }
+
+// ---- row details: click a row, see every field top to bottom (JSON as a folding tree) -------------------------
+var pwcColumnTypes = {};
+function pwcDetailsEl() {
+  var d = $("#pwc_details");
+  if (d.length) return d;
+  d = $("<aside id='pwc_details' aria-label='Row details'>" +
+    "<div class='hd'><b>Row details</b><span class='pos'></span>" +
+    "<button type='button' class='nav prev' title='Previous row (↑)'>&uarr;</button>" +
+    "<button type='button' class='nav next' title='Next row (↓)'>&darr;</button>" +
+    "<button type='button' class='x' title='Close (Esc)'>&times;</button></div>" +
+    "<div class='search'><input type='text' placeholder='Search for field…' spellcheck='false' autocomplete='off'></div>" +
+    "<div class='fields'></div></aside>").appendTo("body");
+  d.find(".x").on("click", pwcHideDetails);
+  d.find(".prev").on("click", function() { pwcMoveRow(-1); });
+  d.find(".next").on("click", function() { pwcMoveRow(1); });
+  d.find(".search input").on("input", function() {
+    var q = $.trim($(this).val()).toLowerCase();
+    d.find(".field").each(function() { $(this).toggle(!q || $(this).data("name").toLowerCase().indexOf(q) >= 0); });
+  });
+  d.on("click", ".copy", function() {
+    var f = $(this).closest(".field"), v = pwcRoots[f.data("root")];
+    copyToClipboard(v !== undefined ? JSON.stringify(v, null, 2) : f.find(".val").text());
+    $(this).text("Copied"); var b = $(this); setTimeout(function() { b.text("Copy"); }, 1200);
+  });
+  pwcBindTree(d.find(".fields"));
+  return d;
+}
+function pwcShowDetails(tr) {
+  var d = pwcDetailsEl(), box = d.find(".fields").empty();
+  var heads = $("#results_header th");
+  var rows = $("#results tbody tr");
+  d.find(".pos").text("row " + (rows.index(tr) + 1) + " of " + rows.length);
+  Object.keys(pwcRoots).forEach(function(k) { if (k != "cell") delete pwcRoots[k]; });
+  tr.children("td").each(function(i) {
+    var name = heads.eq(i).data("name");
+    if (name === undefined) return;
+    var div = $(this).children("div"), isNull = div.children("span.null").length > 0;
+    var raw = isNull ? null : unescapeHtml(div.html());
+    var type = pwcColumnTypes[name] || "";
+    var f = $("<div class='field'></div>").attr("data-name", name);
+    $("<div class='lbl'></div>").append($("<span class='n'></span>").text(name)).append($("<span class='t'></span>").text(type))
+      .append("<button type='button' class='copy'>Copy</button>").appendTo(f);
+    var val = $("<div class='val'></div>").appendTo(f);
+    var json = isNull ? undefined : pwcParseJSON(raw);
+    if (isNull) val.addClass("is-null").text("NULL");
+    else if (json !== undefined) {
+      var key = "f" + i; pwcRoots[key] = json; f.attr("data-root", key);
+      var big = pwcCountNodes(json, 1500) >= 1500;
+      val.addClass("j-tree").html(pwcNode(json, null, true, 0, big ? 1 : 3, [key]));
+    } else val.text(raw === "" ? "''" : raw).toggleClass("is-empty", raw === "");
+    box.append(f);
+  });
+  d.find(".search input").trigger("input");
+  $("body").addClass("pwc-details-open");
+}
+function pwcHideDetails() {
+  $("body").removeClass("pwc-details-open");
+  $("#results tr.selected").removeClass("selected");
+}
+function pwcMoveRow(step) {
+  var cur = $("#results tbody tr.selected"), next = step > 0 ? cur.next("tr") : cur.prev("tr");
+  if (!next.length) return;
+  next.trigger("click");
+  var out = $("#output")[0], r = next[0].getBoundingClientRect(), o = out.getBoundingClientRect();
+  if (r.top < o.top + 40 || r.bottom > o.bottom) next[0].scrollIntoView({ block: "center" });
+}
+$(document).on("keydown", function(e) {
+  if (!$("body").hasClass("pwc-details-open") || $("#content_modal").is(":visible") || $("#pwc_dialog").is(":visible")) return;
+  if ($(e.target).is("input, textarea, select") || $(e.target).closest(".ace_editor").length) {
+    if (e.key == "Escape" && $(e.target).closest("#pwc_details").length) { $(e.target).blur(); }
+    return;
+  }
+  if (e.key == "Escape") pwcHideDetails();
+  if (e.key == "ArrowDown") { e.preventDefault(); pwcMoveRow(1); }
+  if (e.key == "ArrowUp") { e.preventDefault(); pwcMoveRow(-1); }
+});
