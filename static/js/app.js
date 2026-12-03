@@ -1263,10 +1263,8 @@ function bindTableHeaderMenu() {
 
       switch(menuItem.data("action")) {
         case "display_value":
-          // pwc: open the row in the details panel at this column
-          var td = $(context).closest("td");
-          td.closest("tr").trigger("click");
-          pwcFocusField($("#results_header th").eq(td.index()).data("name"));
+          // pwc: the cell popup now opens only from here (single click on a row opens the details panel)
+          showCellContent(unescapeHtml($(context).closest("td").children("div").html()), $(context));
           break;
         case "copy_value":
           copyToClipboard($(context).text());
