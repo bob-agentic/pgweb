@@ -1177,3 +1177,9 @@ body.pwc-details-open #body { right: 440px; }
 #pwc_details .val.is-empty { color: var(--mute); }
 #results tbody tr { cursor: pointer; }
 @media (max-width: 1100px) { #pwc_details { width: 360px; } body.pwc-details-open #body { right: 360px; } }
+/* narrower grid (details panel open, small window): the filter bar wraps instead of overlapping */
+#pagination { flex-wrap: wrap; row-gap: 8px; }
+#pagination .filters { flex-wrap: wrap; row-gap: 8px; min-width: 0; }
+.pwc-conds { min-width: min(520px, 100%); }
+#pagination .filters .pwc-filter-tools { flex-wrap: nowrap; }
+body.pwc-details-open .pwc-cond select.col, body.pwc-details-open #pagination .filters .pwc-cond select.col { width: 180px; }
