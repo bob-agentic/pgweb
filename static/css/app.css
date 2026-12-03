@@ -1183,3 +1183,4 @@ body.pwc-details-open #body { right: 440px; }
 .pwc-conds { min-width: min(520px, 100%); }
 #pagination .filters .pwc-filter-tools { flex-wrap: nowrap; }
 body.pwc-details-open .pwc-cond select.col, body.pwc-details-open #pagination .filters .pwc-cond select.col { width: 180px; }
+#pwc_details .field.flash .val { border-color: var(--env); box-shadow: 0 0 0 3px var(--env-tint); }

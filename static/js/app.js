@@ -1263,7 +1263,10 @@ function bindTableHeaderMenu() {
 
       switch(menuItem.data("action")) {
         case "display_value":
-          showCellContent($(context).text(), $(context));
+          // pwc: open the row in the details panel at this column
+          var td = $(context).closest("td");
+          td.closest("tr").trigger("click");
+          pwcFocusField($("#results_header th").eq(td.index()).data("name"));
           break;
         case "copy_value":
           copyToClipboard($(context).text());
@@ -1531,12 +1534,7 @@ function bindContentModalEvents() {
     }
   });
 
-  $("#results").on("dblclick", "td > div", function() {
-    var value = unescapeHtml($(this).html());
-    if (!value) return;
-
-    showCellContent(value, $(this).closest("td"));
-  })
+  // pwc: the row details panel (single click) replaced the double-click cell popup
 }
 
 $(document).ready(function() {
@@ -2374,3 +2372,10 @@ $(document).on("keydown", function(e) {
   if (e.key == "ArrowDown") { e.preventDefault(); pwcMoveRow(1); }
   if (e.key == "ArrowUp") { e.preventDefault(); pwcMoveRow(-1); }
 });
+
+function pwcFocusField(name) {
+  var f = $("#pwc_details .field").filter(function() { return $(this).data("name") == name; }).first();
+  if (!f.length) return;
+  f[0].scrollIntoView({ block: "start" });
+  f.addClass("flash"); setTimeout(function() { f.removeClass("flash"); }, 900);
+}
